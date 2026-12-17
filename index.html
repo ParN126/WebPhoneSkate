@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#141615">
+<title>Phone Skate</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;padding:6vh 6vw 3vh;max-width:560px;background:#141615;color:#fafaf4;font:16px system-ui}
+header,section,footer{display:flex;align-items:center;justify-content:space-between}
+header{font-weight:900;font-style:italic;letter-spacing:-1px;font-size:23px}
+small,footer,p{color:#b6bcb5;font:14px/1.5 system-ui}
+h1{color:#c1fc61;font-size:clamp(36px,10vw,54px);letter-spacing:-2px;margin:6vh 0 0}
+p{min-height:3em;margin:6px 0 16px}
+section{border-top:1px solid #393d39;padding:2vh 0}
+b{font-size:21px}
+small{display:block}
+output{font:bold 26px monospace;text-align:right}
+output small{font-size:12px} section b small{font-size:12px} footer{padding:16px 0;font-variant-numeric:tabular-nums}
+button{width:100%;padding:17px;border:none;border-radius:14px;background:#c1fc61;color:#141615;font:bold 18px system-ui}
+</style>
+<header>PHONE SKATE <small id="hz">— Hz</small></header>
+<h1 id="state" aria-live="polite">Ready?</h1>
+<p id="hint">Allow motion access, then hold still. Keep a secure grip when testing the sensors.</p>
+<section><b>Flip<small>X · end over end</small></b><output>0°</output></section>
+<section><b>Roll<small>Y · side to side</small></b><output>0°</output></section>
+<section><b>Spin<small>Z · screen axis</small></b><output>0°</output></section>
+<footer><span id="force">— g</span><span id="time">Air · 0.00 s</span></footer>
+<button id="start">Enable motion</button>
+<script>
+const $ = id => document.getElementById(id)
+const rows = document.querySelectorAll('output')
+const button = $('start')
+let active = false, watchdog, last, still, ready, flight, rate, renderAt
+let result = {angles:[0,0,0], duration:0}
+
+function status(title, hint) {
+  $('state').textContent = title
+  $('hint').textContent = hint
+}
+
+function reset() {
+  last = still = flight = rate = null
+  ready = false
+  renderAt = 0
+}
+
+function stop(reason) {
+  active = false
+  window.removeEventListener('devicemotion', sample)
+  clearTimeout(watchdog)
+  reset()
+  button.disabled = false
+  button.textContent = 'Enable motion'
+  $('hz').textContent = '— Hz'
+  $('force').textContent = '— g'
+  show(result)
+  status('Paused', reason)
+}
+
+button.onclick = async () => {
+  if (active) return stop('Motion tracking is off.')
+  if (!window.isSecureContext) return stop('Open this page over HTTPS to use motion sensors.')
+  const motion = window.DeviceMotionEvent
+  if (!motion) return stop('Motion sensors unavailable. Open in Safari on your iPhone.')
+  button.disabled = true
+  try {
+    if (motion.requestPermission && await motion.requestPermission() !== 'granted')
+      return stop('Motion access denied. Allow motion for this site and try again.')
+  } catch {
+    return stop('Could not request motion access. Try again in Safari.')
+  }
+  reset()
+  active = true
+  button.disabled = false
+  button.textContent = 'Stop'
+  status('Listening', 'Hold the phone still for a moment.')
+  window.addEventListener('devicemotion', sample)
+  watchdog = setTimeout(checkStream, 2000)
+}
+
+function checkStream() {
+  if (!last || performance.now() - last.received > 1000)
+    return stop('No motion data. Check sensor access and try again.')
+  watchdog = setTimeout(checkStream, 500)
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && active) stop('Tracking paused while the page was hidden.')
+})
+
+function show({angles,duration}) {
+  rows.forEach((row,i) => {
+    const degrees = Math.round(angles[i])
+    row.textContent = (degrees > 0 ? '+' : '') + degrees + '°'
+    const turns = document.createElement('small')
+    turns.textContent = (degrees/360).toFixed(2) + ' turns'
+    row.append(turns)
+  })
+  $('time').textContent = 'Air · ' + (duration/1000).toFixed(2) + ' s'
+}
+
+function sample(e) {
+  const a = e.accelerationIncludingGravity, r = e.rotationRate
+  const w = [r?.beta,r?.gamma,r?.alpha]
+  const t = e.timeStamp
+  if (![a?.x,a?.y,a?.z,...w,t].every(Number.isFinite))
+    return stop('Incomplete sensor data. Both accelerometer and gyro are required.')
+  const g = Math.hypot(a.x,a.y,a.z)/9.80665
+  const dt = last ? t-last.t : 0
+  if (last && dt <= 0) return
+  if (dt > 100) {
+    reset()
+    show(result)
+    status('Signal gap', 'Reading discarded. Hold still to rearm.')
+  }
+  const prev = last
+  last = {t,w,received:performance.now()}
+  if (prev) rate = rate ? rate*.9 + dt*.1 : dt
+
+  if (!ready) {
+    if (Math.abs(g-1)<.15 && Math.hypot(...w)<25) still ??= t
+    else still = null
+    if (still !== null && t-still >= 350) {
+      ready = true
+      status('Armed', 'Waiting for free fall. Angles show the last completed reading.')
+    }
+  } else if (!flight) {
+    if (g < .36) flight = {start:t,angles:[0,0,0],duration:0}
+  } else {
+    const f = flight
+    // Require sustained low force before accepting a release.
+    if (!f.confirmed && g > .55) {
+      flight = null
+    } else if (t-f.start > 2000) {
+      reset()
+      show(result)
+      status('Timed out', 'Hold still to rearm.')
+    } else {
+      // Save the first possible contact so catch motion is excluded.
+      if (g > .77) f.contact ??= {angles:f.angles.slice(),duration:f.duration}
+      else f.contact = null
+      if (f.contact && (g > 1.65 || t-f.start-f.contact.duration >= 55)) {
+        result = f.contact
+        show(result)
+        ready = false
+        still = flight = null
+        status('Captured', 'Hold still to rearm. Signed angles show net rotation.')
+      } else {
+        f.duration = t-f.start
+        w.forEach((v,i) => f.angles[i] += (prev.w[i]+v)*dt/2000)
+        if (!f.confirmed && f.duration >= 65) {
+          f.confirmed = true
+          status('Airborne', 'Measuring rotation…')
+        }
+      }
+    }
+  }
+  if (t >= renderAt) {
+    renderAt = t+80
+    $('force').textContent = g.toFixed(2)+' g'
+    $('hz').textContent = rate ? Math.round(1000/rate)+' Hz' : '— Hz'
+    if (flight?.confirmed) show(flight)
+    else rows.forEach((row,i) => {
+      const turns = row.querySelector('small')
+      if (turns) turns.textContent = (result.angles[i]/360).toFixed(2)+' turns · '+Math.round(w[i])+'°/s'
+    })
+  }
+}
+show(result)
+</script>
+</html>
+
