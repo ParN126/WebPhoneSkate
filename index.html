@@ -33,8 +33,29 @@ ol{padding:0;list-style:none;margin:0;font-variant-numeric:tabular-nums}
 li{padding:10px 0;border-top:1px solid #393d39}
 li:first-child{color:#c1fc61}
 li small{font-size:13px}
+#hz{margin-left:auto;margin-right:12px}
+dialog{box-sizing:border-box;margin:0 0 0 auto;width:min(90vw,380px);height:100%;max-height:100%;padding:24px;background:#1d211f;color:inherit;border:0;border-left:1px solid #393d39}
+dialog::backdrop{background:#0009}
+dialog h2,label{display:flex;align-items:center;justify-content:space-between;margin:0}
+dialog h2{font-size:23px}
+label{margin-top:32px;font-weight:700}
+label span{color:#c1fc61}
+input{width:100%;margin:4px 0;height:44px;accent-color:#c1fc61}
+.secondary{width:auto;padding:10px 12px;min-height:44px;background:#303733;color:#fafaf4;font-size:14px}
+#defaults{width:100%;margin-top:28px}
 </style>
-<header>PHONE SKATE <small id="hz">— Hz</small></header>
+<header>PHONE SKATE <small id="hz">— Hz</small><button class="secondary" id="settings">Settings</button></header>
+<dialog id="panel" aria-labelledby="panelTitle">
+  <h2><span id="panelTitle">Sensitivity</span><button class="secondary" id="done">Done</button></h2>
+  <label for="release">Throw <span id="releaseValue"></span></label>
+  <input type="range" id="release" min="0" max="100" value="50" aria-describedby="releaseHelp">
+  <small id="releaseHelp">Increase for gentle throws. Lower if hand movements trigger a throw.</small>
+  <label for="catch">Catch <span id="catchValue"></span></label>
+  <input type="range" id="catch" min="0" max="100" value="50" aria-describedby="catchHelp">
+  <small id="catchHelp">Increase for softer catches. Lower if airtime ends too early.</small>
+  <button class="secondary" id="defaults">Restore defaults</button>
+  <p id="saveNote">Changes apply to the next throw.</p>
+</dialog>
 <h1 id="state" aria-live="polite">Ready?</h1>
 <p id="hint">Allow motion access, then hold still. Keep a secure grip when testing the sensors.</p>
 <section><b>Flip<small>X · end over end</small></b><output>0°</output></section>
@@ -53,6 +74,38 @@ li small{font-size:13px}
 const $ = id => document.getElementById(id)
 const rows = document.querySelectorAll('output')
 const button = $('start')
+const panel = $('panel')
+$('settings').onclick = () => panel.showModal()
+$('done').onclick = () => panel.close()
+const controls = ['release','catch']
+let limits
+function updateSettings() {
+  limits = thresholds()
+  for (const id of controls) {
+    $(id+'Value').textContent = $(id).value+'%'
+    try { localStorage.setItem('skate.'+id,$(id).value) }
+    catch { $('saveNote').textContent = 'Changes apply to the next throw for this session only.' }
+  }
+}
+for (const id of controls) {
+  let saved
+  try { saved = localStorage.getItem('skate.'+id) } catch {}
+  $(id).value = saved != null && /^\d+$/.test(saved) && saved <= 100 ? saved : 50
+  $(id).oninput = updateSettings
+}
+$('defaults').onclick = () => {
+  for (const id of controls) $(id).value = 50
+  updateSettings()
+}
+updateSettings()
+
+// Keep catch above the release band even at maximum sensitivity.
+function thresholds() {
+  const a = ($('release').value-50)/50
+  const b = ($('catch').value-50)/50
+  return {release:.55+.10*a, rebound:.65+.04*a, minTime:30-10*a,
+          contact:.77-.06*b, impact:1.65-.45*b, settle:55-25*b}
+}
 let active = false, watchdog, last, still, ready, flight, rate, renderAt
 let result = {angles:[0,0,0], duration:0}
 const captures = []
@@ -209,11 +262,11 @@ function sample(e) {
       arm()
     }
   } else if (ready && !flight) {
-    if (g < .36) flight = {start:t,angles:[0,0,0],duration:0}
+    if (g < limits.release) flight = {start:t,angles:[0,0,0],duration:0,lowSamples:1,limits}
   } else if (flight) {
     const f = flight
-    // Require sustained low force before accepting a release.
-    if (!f.confirmed && g > .55) {
+    // Allow some rebound after release, but reject isolated sensor dips.
+    if (!f.confirmed && g > f.limits.rebound) {
       flight = null
     } else if (t-f.start > 2000) {
       reset()
@@ -221,9 +274,9 @@ function sample(e) {
       status('Timed out', 'Hold still to rearm.')
     } else {
       // Save the first possible contact so catch motion is excluded.
-      if (g > .77) f.contact ??= {angles:f.angles.slice(),duration:f.duration}
+      if (g > f.limits.contact) f.contact ??= {angles:f.angles.slice(),duration:f.duration}
       else f.contact = null
-      if (f.contact && (g > 1.65 || t-f.start-f.contact.duration >= 55)) {
+      if (f.contact && (g > f.limits.impact || t-f.start-f.contact.duration >= f.limits.settle)) {
         result = f.contact
         recordCapture(result)
         show(result)
@@ -234,7 +287,7 @@ function sample(e) {
       } else {
         f.duration = t-f.start
         w.forEach((v,i) => f.angles[i] += (prev.w[i]+v)*dt/2000)
-        if (!f.confirmed && f.duration >= 65) {
+        if (!f.confirmed && ++f.lowSamples >= 3 && f.duration >= f.limits.minTime) {
           f.confirmed = true
           status('Airborne', 'Measuring rotation…')
         }

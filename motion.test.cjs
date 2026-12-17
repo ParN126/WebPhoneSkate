@@ -3,7 +3,10 @@ const vm = require('node:vm')
 const assert = require('node:assert/strict')
 const element = () => ({replaceChildren(...items){this.items=items},setAttribute(k,v){this[k]=v},append(child){this.child=child},querySelector(){return this.child}})
 const nodes = {}
-const app = vm.createContext({performance, document:{
+const saved = new Map()
+const app = vm.createContext({performance, localStorage:{
+  setItem:(k,v)=>saved.set(k,String(v)),getItem:k=>saved.get(k)
+}, document:{
   getElementById:id=>nodes[id]??=element(), querySelectorAll:()=>[element(),element(),element()],
   createElement:element, addEventListener(){}
 }, window:{removeEventListener(){}}, clearTimeout})
@@ -55,6 +58,38 @@ for(let i=1;i<=5;i++){
 assert.equal(nodes.recent.items.length,5)
 assert.match(nodes.recent.items[0].child.textContent,/Roll 100°/)
 assert.match(nodes.recent.items[4].child.textContent,/Roll 20°/)
+feed(25,1)
+feed(10,.72,17,100)
+assert.equal(run('flight'),null)
+feed(2,.45,17)
+feed(1,1,17)
+assert.equal(run('flight'),null)
+feed(1,.48,17)
+feed(2,.58,17)
+assert.equal(nodes.state.textContent,'Airborne')
+feed(5,1,17)
+assert.equal(nodes.state.textContent,'Captured')
+assert.equal(run('result.duration'),34)
+feed(25,1)
+feed(4,.61)
+assert.equal(run('flight'),null)
+nodes.release.value = 100
+nodes.release.oninput()
+assert.equal(saved.get('skate.release'),'100')
+feed(4,.61)
+assert.equal(nodes.state.textContent,'Airborne')
+nodes.catch.value = 100
+nodes.catch.oninput()
+feed(1,1.3)
+assert.equal(nodes.state.textContent,'Airborne') // settings frozen until next throw
+feed(1,2)
+feed(25,1)
+feed(4,.61)
+feed(1,1.3)
+assert.equal(nodes.state.textContent,'Captured')
+nodes.defaults.onclick()
+assert.equal(nodes.catchValue.textContent,'50%')
+assert.equal(saved.get('skate.release'),'50')
 feed(1,1,20,null)
 assert.equal(nodes.state.textContent,'Paused')
 console.log('Motion checks passed')
