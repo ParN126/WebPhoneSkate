@@ -28,6 +28,11 @@ output{color:#fafaf4}
 svg{display:block;width:100%;height:clamp(72px,14svh,150px);background:#1d211f;border-radius:10px}
 polyline{stroke:currentColor;stroke-width:2;vector-effect:non-scaling-stroke;fill:none}
 #scale{margin:6px 0;font-size:12px}
+h2{font-size:16px;margin:22px 0 8px}
+ol{padding:0;list-style:none;margin:0;font-variant-numeric:tabular-nums}
+li{padding:10px 0;border-top:1px solid #393d39}
+li:first-child{color:#c1fc61}
+li small{font-size:13px}
 </style>
 <header>PHONE SKATE <small id="hz">— Hz</small></header>
 <h1 id="state" aria-live="polite">Ready?</h1>
@@ -42,12 +47,30 @@ polyline{stroke:currentColor;stroke-width:2;vector-effect:non-scaling-stroke;fil
 </svg>
 <footer><span id="force">— g</span><span id="time">Air · 0.00 s</span></footer>
 <button id="start">Enable motion</button>
+<h2>Last 5 tricks</h2>
+<ol id="recent"></ol>
 <script>
 const $ = id => document.getElementById(id)
 const rows = document.querySelectorAll('output')
 const button = $('start')
 let active = false, watchdog, last, still, ready, flight, rate, renderAt
 let result = {angles:[0,0,0], duration:0}
+const captures = []
+
+function recordCapture(reading) {
+  captures.unshift(reading)
+  if (captures.length > 5) captures.pop()
+  $('recent').replaceChildren(...captures.map(({angles,duration}) => {
+    const item = document.createElement('li')
+    item.textContent = trick(angles)
+    const details = document.createElement('small')
+    details.textContent = [(duration/1000).toFixed(2)+' s',
+      ...angles.map((v,i) => ['Flip','Roll','Spin'][i]+' '+Math.round(v)+'°')
+    ].join(' · ')
+    item.append(details)
+    return item
+  }))
+}
 let rearmAt = null
 const samples = []
 const traces = ['x','y','z'].map($)
@@ -85,8 +108,8 @@ function arm() {
   ready = true
   still = flight = null
   result = {angles:[0,0,0],duration:0}
-  show(result)
-  status('Armed', 'Waiting for free fall.')
+  show(captures[0] ?? result)
+  status('Armed', captures.length ? 'Last · '+trick(captures[0].angles) : 'Waiting for free fall.')
 }
 
 function status(title, hint) {
@@ -112,7 +135,7 @@ function stop(reason) {
   button.textContent = 'Enable motion'
   $('hz').textContent = '— Hz'
   $('force').textContent = '— g'
-  show(result)
+  show(captures[0] ?? result)
   status('Paused', reason)
 }
 
@@ -169,7 +192,7 @@ function sample(e) {
   if (last && dt <= 0) return
   if (dt > 100) {
     reset()
-    show(result)
+    show(captures[0] ?? result)
     status('Signal gap', 'Reading discarded. Hold still to rearm.')
   }
   const prev = last
@@ -194,7 +217,7 @@ function sample(e) {
       flight = null
     } else if (t-f.start > 2000) {
       reset()
-      show(result)
+      show(captures[0] ?? result)
       status('Timed out', 'Hold still to rearm.')
     } else {
       // Save the first possible contact so catch motion is excluded.
@@ -202,6 +225,7 @@ function sample(e) {
       else f.contact = null
       if (f.contact && (g > 1.65 || t-f.start-f.contact.duration >= 55)) {
         result = f.contact
+        recordCapture(result)
         show(result)
         ready = false
         still = flight = null
@@ -225,7 +249,7 @@ function sample(e) {
     if (flight?.confirmed) show(flight)
     else rows.forEach((row,i) => {
       const turns = row.querySelector('small')
-      if (turns) turns.textContent = (result.angles[i]/360).toFixed(2)+' turns · '+Math.round(w[i])+'°/s'
+      if (turns) turns.textContent = ((captures[0] ?? result).angles[i]/360).toFixed(2)+' turns · '+Math.round(w[i])+'°/s'
     })
   }
 }

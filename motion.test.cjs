@@ -1,10 +1,10 @@
 const fs = require('node:fs')
 const vm = require('node:vm')
 const assert = require('node:assert/strict')
-const element = () => ({setAttribute(k,v){this[k]=v},append(child){this.child=child},querySelector(){return this.child}})
+const element = () => ({replaceChildren(...items){this.items=items},setAttribute(k,v){this[k]=v},append(child){this.child=child},querySelector(){return this.child}})
 const nodes = {}
 const app = vm.createContext({performance, document:{
-  getElementById:id=>nodes[id]=element(), querySelectorAll:()=>[element(),element(),element()],
+  getElementById:id=>nodes[id]??=element(), querySelectorAll:()=>[element(),element(),element()],
   createElement:element, addEventListener(){}
 }, window:{removeEventListener(){}}, clearTimeout})
 const run = code => vm.runInContext(code,app)
@@ -36,6 +36,10 @@ feed(1,1,20,180)
 assert.equal(nodes.state.textContent,'Armed')
 assert.equal(run('result.duration'),0)
 assert.equal(run('result.angles.join()'),'0,0,0')
+assert.equal(nodes.hint.textContent,'Last · Frontflip')
+assert.equal(nodes.time.textContent,'Air · 0.50 s')
+assert.equal(run('rows[0].textContent'),'+360°')
+assert.equal(nodes.recent.items[0].child.textContent,'0.50 s · Flip 360° · Roll -180° · Spin 90°')
 feed(10,0)
 feed(1,0,150)
 assert.ok(run('!flight && !ready'))
@@ -43,6 +47,14 @@ feed(20,1)
 feed(11,0,10,360)
 feed(5,1)
 assert.equal(run('result.duration'),100)
+for(let i=1;i<=5;i++){
+  feed(25,1)
+  feed(11,0,20,0,i*100)
+  feed(1,2)
+}
+assert.equal(nodes.recent.items.length,5)
+assert.match(nodes.recent.items[0].child.textContent,/Roll 100°/)
+assert.match(nodes.recent.items[4].child.textContent,/Roll 20°/)
 feed(1,1,20,null)
 assert.equal(nodes.state.textContent,'Paused')
 console.log('Motion checks passed')
